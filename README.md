@@ -43,6 +43,10 @@ cmake --build build --parallel
 On the first configure, CMake fetches raylib 5.5 into the build directory.
 Later builds can use the fetched source without downloading it again.
 
+The game window is resizable. The interface keeps its 16:9 layout and scales
+uniformly with the window; extra space in windows with a different aspect ratio
+is letterboxed.
+
 Run the simulation checks with `ctest --test-dir build --output-on-failure`.
 Controls are shown in-game; use `W`/`S` to select a plate, `A`/`D` to move it,
 `Z`/`Y` for undo/redo, and `R` to reset. `Shift+R` restores pick stock.

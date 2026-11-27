@@ -24,6 +24,31 @@ static const Color COLOR_BLUE = { 93, 109, 126, 255 };
 static const Color COLOR_RED = { 214, 75, 70, 255 };
 static const Color COLOR_MUTED = { 155, 163, 174, 255 };
 
+static Rectangle ui_viewport(void)
+{
+    const float scale_x = (float)GetScreenWidth() / (float)SCREEN_WIDTH;
+    const float scale_y = (float)GetScreenHeight() / (float)SCREEN_HEIGHT;
+    const float scale = fminf(scale_x, scale_y);
+    const float width = (float)SCREEN_WIDTH * scale;
+    const float height = (float)SCREEN_HEIGHT * scale;
+    return (Rectangle){
+        ((float)GetScreenWidth() - width) / 2.0f,
+        ((float)GetScreenHeight() - height) / 2.0f,
+        width,
+        height
+    };
+}
+
+static Vector2 ui_mouse_position(void)
+{
+    const Rectangle viewport = ui_viewport();
+    const Vector2 mouse = GetMousePosition();
+    return (Vector2){
+        (mouse.x - viewport.x) * (float)SCREEN_WIDTH / viewport.width,
+        (mouse.y - viewport.y) * (float)SCREEN_HEIGHT / viewport.height
+    };
+}
+
 typedef struct {
     Sound move;
     Sound aligned;
@@ -140,19 +165,24 @@ static void unload_sounds(GameSounds *sounds)
     sounds->ready = false;
 }
 
-static bool button(Rectangle bounds, const char *label, bool enabled, Color accent)
+static bool button_sized(Rectangle bounds, const char *label, bool enabled, Color accent,
+                         int font_size)
 {
-    const Vector2 mouse = GetMousePosition();
+    const Vector2 mouse = ui_mouse_position();
     const bool hovered = CheckCollisionPointRec(mouse, bounds);
     const Color fill = !enabled ? COLOR_PANEL : (hovered ? COLOR_PANEL_LIGHT : COLOR_PANEL);
     DrawRectangleRounded(bounds, 0.18f, 6, fill);
     DrawRectangleRoundedLines(bounds, 0.18f, 6, enabled && hovered ? accent : (Color){ 74, 82, 93, 255 });
-    const int font_size = 16;
     const int text_width = MeasureText(label, font_size);
     DrawText(label, (int)(bounds.x + (bounds.width - text_width) / 2.0f),
              (int)(bounds.y + (bounds.height - font_size) / 2.0f),
              font_size, enabled ? RAYWHITE : COLOR_MUTED);
     return enabled && hovered && IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
+}
+
+static bool button(Rectangle bounds, const char *label, bool enabled, Color accent)
+{
+    return button_sized(bounds, label, enabled, accent, 16);
 }
 
 static void select_preset(LockGame *game, int *preset_index, int next_index,
@@ -241,7 +271,8 @@ static void draw_lock(const LockGame *game, float *visual_positions, float delta
     }
 
     for (int i = 0; i < game->preset.plate_count; ++i) {
-        const float y = top_y + row_spacing * (float)i;
+        const int row = game->preset.plate_count - 1 - i;
+        const float y = top_y + row_spacing * (float)row;
         const float target = (float)game->current.pins[i];
         const float blend = 1.0f - expf(-delta_time / 0.12f);
         visual_positions[i] += (target - visual_positions[i]) * blend;
@@ -267,8 +298,10 @@ static void draw_lock(const LockGame *game, float *visual_positions, float delta
             for (int dst = 0; dst < game->preset.plate_count; ++dst) {
                 const int link = game->current.links[src][dst];
                 if (src == dst || link == 0) continue;
-                const Vector2 start = { 748.0f, top_y + row_spacing * (float)src + 31.0f };
-                const Vector2 end = { 778.0f, top_y + row_spacing * (float)dst + 31.0f };
+                const int src_row = game->preset.plate_count - 1 - src;
+                const int dst_row = game->preset.plate_count - 1 - dst;
+                const Vector2 start = { 748.0f, top_y + row_spacing * (float)src_row + 31.0f };
+                const Vector2 end = { 778.0f, top_y + row_spacing * (float)dst_row + 31.0f };
                 const Vector2 control = { 815.0f, (start.y + end.y) / 2.0f };
                 const Color color = link > 0 ? (Color){ 71, 151, 221, 175 } :
                                                (Color){ 214, 75, 91, 175 };
@@ -311,7 +344,7 @@ static void draw_history(LockGame *game, int *scroll)
     const int max_scroll = total_rows > HISTORY_ROWS ? total_rows - HISTORY_ROWS : 0;
     if (*scroll > max_scroll) *scroll = max_scroll;
     const float wheel = GetMouseWheelMove();
-    if (wheel != 0.0f && CheckCollisionPointRec(GetMousePosition(),
+    if (wheel != 0.0f && CheckCollisionPointRec(ui_mouse_position(),
                                                  (Rectangle){ 864, 146, 370, 432 })) {
         *scroll -= (int)wheel * 3;
         if (*scroll < 0) *scroll = 0;
@@ -337,7 +370,7 @@ static void draw_history(LockGame *game, int *scroll)
                      (int)row.x + 8, (int)row.y + 3, 14,
                      active ? COLOR_GOLD : text_color);
         }
-        if (CheckCollisionPointRec(GetMousePosition(), row) &&
+        if (CheckCollisionPointRec(ui_mouse_position(), row) &&
             IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
             (void)sim_jump_to_history(game, index);
         }
@@ -401,7 +434,11 @@ int main(void)
         visual_positions[i] = (float)game.current.pins[i];
     }
 
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE);
     InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Gothic Lockpicking");
+    SetWindowMinSize(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2);
+    RenderTexture2D ui_target = LoadRenderTexture(SCREEN_WIDTH, SCREEN_HEIGHT);
+    SetTextureFilter(ui_target.texture, TEXTURE_FILTER_BILINEAR);
     InitAudioDevice();
     GameSounds sounds = load_sounds();
     SetTargetFPS(60);
@@ -413,8 +450,8 @@ int main(void)
         const bool control = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
         const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
 
-        if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) sim_cycle_plate(&game, -1);
-        if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) sim_cycle_plate(&game, 1);
+        if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) sim_cycle_plate(&game, 1);
+        if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) sim_cycle_plate(&game, -1);
         for (int key = KEY_ONE; key <= KEY_EIGHT; ++key) {
             if (IsKeyPressed(key)) sim_select_plate(&game, key - KEY_ONE);
         }
@@ -444,7 +481,7 @@ int main(void)
         if (IsKeyPressed(KEY_V)) game.reveal_links = !game.reveal_links;
         if (IsKeyPressed(KEY_TAB)) game.sandbox_mode = !game.sandbox_mode;
 
-        BeginDrawing();
+        BeginTextureMode(ui_target);
         ClearBackground(COLOR_BG);
 
         DrawRectangle(0, 0, SCREEN_WIDTH, 64, (Color){ 18, 21, 26, 255 });
@@ -533,26 +570,38 @@ int main(void)
                 }
             }
 
-            DrawText("RELATIONS", 54, 300, 15, RAYWHITE);
+            const float pin_list_bottom =
+                164.0f + 34.0f * (float)(draft.plate_count - 1) + 30.0f;
+            const float relations_y = fmaxf(300.0f, pin_list_bottom + 12.0f);
+            DrawText("RELATIONS", 54, (int)relations_y, 15, RAYWHITE);
             const float matrix_x = 54.0f;
-            const float matrix_y = 326.0f;
-            const float cell = 29.0f;
+            const float matrix_y = relations_y + 26.0f;
+            const float available_height = 618.0f - matrix_y;
+            const float cell = fminf(29.0f, available_height / (float)draft.plate_count);
+            const float cell_size = cell - 2.0f;
+            const int cell_font_size = cell < 24.0f ? 12 : 16;
             for (int src = 0; src < draft.plate_count; ++src) {
                 DrawText(TextFormat("S%d", src + 1), (int)(matrix_x - 2.0f),
-                         (int)(matrix_y + (float)src * cell + 8.0f), 12, COLOR_MUTED);
+                         (int)(matrix_y + (float)src * cell +
+                               (cell - 12.0f) / 2.0f), 12, COLOR_MUTED);
                 for (int dst = 0; dst < draft.plate_count; ++dst) {
                     const Rectangle bounds = {
                         matrix_x + 28.0f + (float)dst * cell,
                         matrix_y + (float)src * cell,
-                        27.0f, 27.0f
+                        cell_size, cell_size
                     };
                     const int link = draft.initial_links[src][dst];
                     const char *label = link == 1 ? "+" : (link == -1 ? "-" : "0");
                     if (src == dst) {
                         DrawRectangleRounded(bounds, 0.12f, 4, (Color){ 93, 75, 42, 255 });
-                        DrawText(label, (int)(bounds.x + 9.0f), (int)(bounds.y + 7.0f), 16, COLOR_GOLD);
-                    } else if (button(bounds, label, true, link > 0 ? COLOR_BLUE :
-                                                  (link < 0 ? COLOR_RED : COLOR_GOLD))) {
+                        const int text_width = MeasureText(label, cell_font_size);
+                        DrawText(label,
+                                 (int)(bounds.x + (bounds.width - (float)text_width) / 2.0f),
+                                 (int)(bounds.y + (bounds.height - (float)cell_font_size) / 2.0f),
+                                 cell_font_size, COLOR_GOLD);
+                    } else if (button_sized(bounds, label, true, link > 0 ? COLOR_BLUE :
+                                                  (link < 0 ? COLOR_RED : COLOR_GOLD),
+                                                  cell_font_size)) {
                         draft.initial_links[src][dst] =
                             link == 0 ? 1 : (link == 1 ? -1 : 0);
                         draft.initial_links[dst][src] =
@@ -639,6 +688,13 @@ int main(void)
         DrawText("W/S: plate   A/D or arrows: move   1-8: select", 878, 541, 13, COLOR_MUTED);
         DrawText("V: reveal links     Z/Y: undo/redo     R: reset", 878, 557, 13, COLOR_MUTED);
         draw_bottom(&game);
+        EndTextureMode();
+        BeginDrawing();
+        ClearBackground(COLOR_BG);
+        const Rectangle viewport = ui_viewport();
+        DrawTexturePro(ui_target.texture,
+                       (Rectangle){ 0, 0, (float)SCREEN_WIDTH, -(float)SCREEN_HEIGHT },
+                       viewport, (Vector2){ 0, 0 }, 0.0f, RAYWHITE);
         EndDrawing();
 
         if (was_wall) {
@@ -650,6 +706,7 @@ int main(void)
 
     unload_sounds(&sounds);
     CloseAudioDevice();
+    UnloadRenderTexture(ui_target);
     CloseWindow();
     return 0;
 }
