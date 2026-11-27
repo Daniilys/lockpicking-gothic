@@ -2,8 +2,10 @@
 
 #include "lock_sim.h"
 #include "presets.h"
+#include "custom_locks.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -153,14 +155,18 @@ static bool button(Rectangle bounds, const char *label, bool enabled, Color acce
     return enabled && hovered && IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
 }
 
-static void select_preset(LockGame *game, int *preset_index, int next_index)
+static void select_preset(LockGame *game, int *preset_index, int next_index,
+                          const LockPreset *custom_locks, int custom_count)
 {
-    const int wrapped = (next_index + PRESET_COUNT) % PRESET_COUNT;
+    const int total = PRESET_COUNT + custom_count;
+    const int wrapped = (next_index + total) % total;
     *preset_index = wrapped;
     const SkillTier skill = game->skill;
     const bool sandbox = game->sandbox_mode;
     const bool reveal = game->reveal_links;
-    sim_init(game, presets_get(wrapped), skill, INITIAL_PICKS);
+    const LockPreset *preset = wrapped < PRESET_COUNT ?
+                               presets_get(wrapped) : &custom_locks[wrapped - PRESET_COUNT];
+    sim_init(game, preset, skill, INITIAL_PICKS);
     game->sandbox_mode = sandbox;
     game->reveal_links = reveal;
 }
@@ -367,6 +373,21 @@ int main(void)
 {
     LockGame game;
     int preset_index = 0;
+    LockPreset custom_locks[MAX_CUSTOM_LOCKS];
+    memset(custom_locks, 0, sizeof(custom_locks));
+    char custom_locks_path[1024];
+    snprintf(custom_locks_path, sizeof(custom_locks_path), "%scustom_locks.json",
+             GetApplicationDirectory());
+    int custom_count = custom_locks_load(custom_locks_path, custom_locks, MAX_CUSTOM_LOCKS);
+    LockPreset draft = { 0 };
+    draft.name = "Custom Lock";
+    draft.plate_count = 4;
+    for (int i = 0; i < draft.plate_count; ++i) {
+        draft.initial_links[i][i] = 1;
+    }
+    bool editor_mode = false;
+    bool draft_valid = sim_validate_preset(&draft);
+    char save_message[64] = "";
     int history_scroll = 0;
     float visual_positions[MAX_PLATES] = { 0 };
     float shake_time = 0.0f;
@@ -429,7 +450,8 @@ int main(void)
         DrawRectangle(0, 0, SCREEN_WIDTH, 64, (Color){ 18, 21, 26, 255 });
         DrawText("GOTHIC  /  LOCKPICKING", 28, 21, 20, COLOR_GOLD);
         if (button((Rectangle){ 318, 12, 38, 40 }, "<", true, COLOR_GOLD)) {
-            select_preset(&game, &preset_index, preset_index - 1);
+            select_preset(&game, &preset_index, preset_index - 1,
+                          custom_locks, custom_count);
             history_scroll = 0;
             was_unlocked = false;
             was_wall = false;
@@ -439,13 +461,18 @@ int main(void)
         }
         DrawText(game.preset.name, 364, 23, 16, RAYWHITE);
         if (button((Rectangle){ 570, 12, 38, 40 }, ">", true, COLOR_GOLD)) {
-            select_preset(&game, &preset_index, preset_index + 1);
+            select_preset(&game, &preset_index, preset_index + 1,
+                          custom_locks, custom_count);
             history_scroll = 0;
             was_unlocked = false;
             was_wall = false;
             for (int i = 0; i < game.preset.plate_count; ++i) {
                 visual_positions[i] = (float)game.current.pins[i];
             }
+        }
+        if (button((Rectangle){ 610, 12, 38, 40 }, "E", true, COLOR_GOLD)) {
+            editor_mode = !editor_mode;
+            draft_valid = sim_validate_preset(&draft);
         }
 
         const char *skill_name = game.skill == SKILL_MASTER ? "Master" :
@@ -465,8 +492,129 @@ int main(void)
         DrawText("TAB: sandbox", 1090, 25, 13, COLOR_MUTED);
 
         const float shake = shake_time > 0.0f ? sinf(shake_time * 90.0f) * shake_time * 22.0f : 0.0f;
-        draw_lock(&game, visual_positions, delta_time, shake, flash_time, flash_plate);
-        draw_history(&game, &history_scroll);
+        if (editor_mode) {
+            DrawRectangleRounded((Rectangle){ 32, 82, 800, 536 }, 0.025f, 8, COLOR_PANEL);
+            DrawText("CUSTOM LOCK EDITOR", 54, 100, 18, COLOR_GOLD);
+            DrawText("PLATES", 54, 132, 15, RAYWHITE);
+            if (button((Rectangle){ 130, 124, 34, 30 }, "-", draft.plate_count > 4, COLOR_GOLD)) {
+                draft.plate_count--;
+                for (int i = draft.plate_count; i < MAX_PLATES; ++i) {
+                    draft.initial_pins[i] = 0;
+                    for (int j = 0; j < MAX_PLATES; ++j) {
+                        draft.initial_links[i][j] = 0;
+                        draft.initial_links[j][i] = 0;
+                    }
+                }
+                for (int i = 0; i < draft.plate_count; ++i) {
+                    draft.initial_links[i][i] = 1;
+                }
+                draft_valid = sim_validate_preset(&draft);
+            }
+            DrawText(TextFormat("%d", draft.plate_count), 176, 131, 16, RAYWHITE);
+            if (button((Rectangle){ 202, 124, 34, 30 }, "+", draft.plate_count < MAX_PLATES, COLOR_GOLD)) {
+                draft.plate_count++;
+                for (int i = 0; i < draft.plate_count; ++i) {
+                    draft.initial_links[i][i] = 1;
+                }
+                draft_valid = sim_validate_preset(&draft);
+            }
+
+            for (int i = 0; i < draft.plate_count; ++i) {
+                const float y = 164.0f + (float)i * 34.0f;
+                DrawText(TextFormat("PIN %d", i + 1), 54, (int)y + 7, 14, RAYWHITE);
+                if (button((Rectangle){ 132, y, 34, 30 }, "-", draft.initial_pins[i] > MIN_POS, COLOR_GOLD)) {
+                    draft.initial_pins[i]--;
+                    draft_valid = sim_validate_preset(&draft);
+                }
+                DrawText(TextFormat("%+d", draft.initial_pins[i]), 178, (int)y + 8, 16, RAYWHITE);
+                if (button((Rectangle){ 214, y, 34, 30 }, "+", draft.initial_pins[i] < MAX_POS, COLOR_GOLD)) {
+                    draft.initial_pins[i]++;
+                    draft_valid = sim_validate_preset(&draft);
+                }
+            }
+
+            DrawText("RELATIONS", 54, 300, 15, RAYWHITE);
+            const float matrix_x = 54.0f;
+            const float matrix_y = 326.0f;
+            const float cell = 29.0f;
+            for (int src = 0; src < draft.plate_count; ++src) {
+                DrawText(TextFormat("S%d", src + 1), (int)(matrix_x - 2.0f),
+                         (int)(matrix_y + (float)src * cell + 8.0f), 12, COLOR_MUTED);
+                for (int dst = 0; dst < draft.plate_count; ++dst) {
+                    const Rectangle bounds = {
+                        matrix_x + 28.0f + (float)dst * cell,
+                        matrix_y + (float)src * cell,
+                        27.0f, 27.0f
+                    };
+                    const int link = draft.initial_links[src][dst];
+                    const char *label = link == 1 ? "+" : (link == -1 ? "-" : "0");
+                    if (src == dst) {
+                        DrawRectangleRounded(bounds, 0.12f, 4, (Color){ 93, 75, 42, 255 });
+                        DrawText(label, (int)(bounds.x + 9.0f), (int)(bounds.y + 7.0f), 16, COLOR_GOLD);
+                    } else if (button(bounds, label, true, link > 0 ? COLOR_BLUE :
+                                                  (link < 0 ? COLOR_RED : COLOR_GOLD))) {
+                        draft.initial_links[src][dst] =
+                            link == 0 ? 1 : (link == 1 ? -1 : 0);
+                        draft.initial_links[dst][src] =
+                            draft.initial_links[dst][src];
+                        draft.initial_links[src][src] = 1;
+                        draft.initial_links[dst][dst] = 1;
+                        draft_valid = sim_validate_preset(&draft);
+                    }
+                }
+            }
+
+            if (button((Rectangle){ 650, 124, 150, 34 }, "Randomize Pins", true, COLOR_GOLD)) {
+                sim_randomize_initial_pins(&draft);
+                draft_valid = sim_validate_preset(&draft);
+                snprintf(save_message, sizeof(save_message), "Positions randomized");
+            }
+            if (button((Rectangle){ 650, 166, 150, 34 }, "Save JSON", true, COLOR_GOLD)) {
+                int replace = -1;
+                for (int i = 0; i < custom_count; ++i) {
+                    if (strcmp(custom_locks[i].name, draft.name) == 0) {
+                        replace = i;
+                        break;
+                    }
+                }
+                if (replace >= 0) {
+                    custom_locks[replace] = draft;
+                } else if (custom_count < MAX_CUSTOM_LOCKS) {
+                    custom_locks[custom_count++] = draft;
+                } else {
+                    snprintf(save_message, sizeof(save_message), "Custom lock limit reached");
+                }
+                if (replace >= 0 || custom_count > 0) {
+                    if (custom_locks_save(custom_locks_path, custom_locks, custom_count)) {
+                        snprintf(save_message, sizeof(save_message), "Saved: custom_locks.json");
+                    } else {
+                        snprintf(save_message, sizeof(save_message), "Save failed");
+                    }
+                }
+            }
+            if (button((Rectangle){ 650, 208, 150, 34 }, "Play Lock", draft_valid, COLOR_GREEN)) {
+                sim_init(&game, &draft, game.skill, INITIAL_PICKS);
+                game.sandbox_mode = false;
+                editor_mode = false;
+                preset_index = PRESET_COUNT;
+                was_unlocked = false;
+                was_wall = false;
+            }
+            DrawText(draft_valid ? "SOLVABLE" : "UNSOLVABLE", 650, 252, 18,
+                     draft_valid ? COLOR_GREEN : COLOR_RED);
+            if (save_message[0] != '\0') {
+                DrawText(save_message, 650, 278, 14, COLOR_MUTED);
+            }
+
+            DrawRectangleRounded((Rectangle){ 850, 82, 398, 536 }, 0.04f, 8, (Color){ 35, 40, 48, 255 });
+            DrawText("EDITOR NOTES", 870, 100, 17, COLOR_GOLD);
+            DrawText("0: no movement", 870, 140, 15, RAYWHITE);
+            DrawText("+: moves with source", 870, 162, 15, RAYWHITE);
+            DrawText("-: moves against source", 870, 184, 15, RAYWHITE);
+        } else {
+            draw_lock(&game, visual_positions, delta_time, shake, flash_time, flash_plate);
+            draw_history(&game, &history_scroll);
+        }
 
         if (button((Rectangle){ 870, 576, 104, 30 }, "Undo (Z)",
                    game.history_cursor > 0, COLOR_GOLD)) {

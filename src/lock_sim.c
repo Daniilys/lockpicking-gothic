@@ -1,5 +1,6 @@
 #include "lock_sim.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static int skill_max_strain(SkillTier skill)
@@ -23,6 +24,140 @@ static bool is_solved(const LockGame *game)
         }
     }
     return true;
+}
+
+static uint64_t state_count(int plate_count)
+{
+    uint64_t count = 1;
+    for (int i = 0; i < plate_count; ++i) {
+        count *= 7U;
+    }
+    return count;
+}
+
+static uint64_t encode_state(const LockPreset *preset, const int positions[MAX_PLATES])
+{
+    uint64_t index = 0;
+    uint64_t place = 1;
+    for (int i = 0; i < preset->plate_count; ++i) {
+        index += (uint64_t)(positions[i] - MIN_POS) * place;
+        place *= 7U;
+    }
+    return index;
+}
+
+static void decode_state(const LockPreset *preset, uint64_t index, int positions[MAX_PLATES])
+{
+    for (int i = 0; i < preset->plate_count; ++i) {
+        positions[i] = (int)(index % 7U) + MIN_POS;
+        index /= 7U;
+    }
+}
+
+bool sim_validate_preset(const LockPreset *preset)
+{
+    if (preset == NULL || preset->plate_count < 4 || preset->plate_count > MAX_PLATES) {
+        return false;
+    }
+
+    for (int i = 0; i < preset->plate_count; ++i) {
+        if (preset->initial_pins[i] < MIN_POS || preset->initial_pins[i] > MAX_POS) {
+            return false;
+        }
+        for (int j = 0; j < preset->plate_count; ++j) {
+            if (preset->initial_links[i][j] < -1 || preset->initial_links[i][j] > 1) {
+                return false;
+            }
+        }
+        if (preset->initial_links[i][i] != 1) {
+            return false;
+        }
+    }
+
+    const uint64_t count = state_count(preset->plate_count);
+    unsigned char *visited = (unsigned char *)calloc((size_t)count, sizeof(*visited));
+    uint64_t *queue = (uint64_t *)malloc((size_t)count * sizeof(*queue));
+    if (visited == NULL || queue == NULL) {
+        free(visited);
+        free(queue);
+        return false;
+    }
+
+    int start[MAX_PLATES];
+    for (int i = 0; i < preset->plate_count; ++i) {
+        start[i] = preset->initial_pins[i];
+    }
+    int target[MAX_PLATES];
+    for (int i = 0; i < preset->plate_count; ++i) {
+        target[i] = TARGET_POS;
+    }
+
+    const uint64_t start_index = encode_state(preset, start);
+    const uint64_t target_index = encode_state(preset, target);
+    if (start_index == target_index) {
+        free(visited);
+        free(queue);
+        return true;
+    }
+
+    visited[start_index] = 1;
+    queue[0] = start_index;
+    uint64_t head = 0;
+    uint64_t tail = 1;
+    bool solvable = false;
+
+    while (head < tail) {
+        const uint64_t current_index = queue[head++];
+        int positions[MAX_PLATES];
+        decode_state(preset, current_index, positions);
+
+        for (int src = 0; src < preset->plate_count && !solvable; ++src) {
+            for (int delta = -1; delta <= 1 && !solvable; delta += 2) {
+                int next[MAX_PLATES];
+                memcpy(next, positions, sizeof(next));
+                bool hit_wall = false;
+
+                for (int dst = 0; dst < preset->plate_count; ++dst) {
+                    const int movement = delta * preset->initial_links[src][dst];
+                    next[dst] += movement;
+                    if (movement != 0 &&
+                        (next[dst] < MIN_POS || next[dst] > MAX_POS)) {
+                        hit_wall = true;
+                    }
+                }
+                if (hit_wall) {
+                    continue;
+                }
+
+                const uint64_t next_index = encode_state(preset, next);
+                if (next_index == target_index) {
+                    solvable = true;
+                    break;
+                }
+                if (!visited[next_index]) {
+                    visited[next_index] = 1;
+                    queue[tail++] = next_index;
+                }
+            }
+        }
+    }
+
+    free(visited);
+    free(queue);
+    return solvable;
+}
+
+void sim_randomize_initial_pins(LockPreset *preset)
+{
+    if (preset == NULL || preset->plate_count < 1 || preset->plate_count > MAX_PLATES) {
+        return;
+    }
+    for (int i = 0; i < MAX_PLATES; ++i) {
+        if (i >= preset->plate_count) {
+            break;
+        }
+        preset->initial_pins[i] = (int8_t)(rand() % (MAX_POS - MIN_POS + 1) + MIN_POS);
+    }
 }
 
 static void record_move(LockGame *game, MoveRecord *record)

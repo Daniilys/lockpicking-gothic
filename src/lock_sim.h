@@ -66,5 +66,7 @@ bool sim_jump_to_history(LockGame *game, int target_cursor);
 void sim_reset_soft(LockGame *game);
 void sim_reset_full(LockGame *game, int initial_picks);
 void sim_set_skill(LockGame *game, SkillTier skill);
+bool sim_validate_preset(const LockPreset *preset);
+void sim_randomize_initial_pins(LockPreset *preset);
 
 #endif

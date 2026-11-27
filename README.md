@@ -47,4 +47,13 @@ Run the simulation checks with `ctest --test-dir build --output-on-failure`.
 Controls are shown in-game; use `W`/`S` to select a plate, `A`/`D` to move it,
 `Z`/`Y` for undo/redo, and `R` to reset. `Shift+R` restores pick stock.
 
+Press `E` or the `E` editor button to open the custom lock editor. The editor
+supports 4-8 plates, pin starting positions, and `-1`/`0`/`+1` plate relations.
+Every edit runs wall-free solvability validation. Use `Randomize Pins` to assign
+valid starting positions, `Save JSON` to persist the draft, and `Play Lock` to
+test it.
+
+Custom locks are stored in `custom_locks.json` beside the game executable.
+Built-in and valid saved custom locks remain available through the preset arrows.
+
 Run `make clean` to remove generated build files.

@@ -1,5 +1,6 @@
 #include "lock_sim.h"
 #include "presets.h"
+#include "custom_locks.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -197,6 +198,79 @@ static void test_history_capacity(void)
     assert(game.history[MAX_HISTORY - 1].step_index == MAX_HISTORY);
 }
 
+static void test_custom_preset_validation(void)
+{
+    LockPreset preset = { 0 };
+    preset.name = "Custom validation";
+    preset.plate_count = 4;
+    for (int i = 0; i < preset.plate_count; ++i) {
+        preset.initial_links[i][i] = 1;
+    }
+
+    assert(sim_validate_preset(&preset));
+    preset.initial_pins[0] = 2;
+    preset.initial_pins[1] = -1;
+    assert(sim_validate_preset(&preset));
+
+    for (int i = 0; i < preset.plate_count; ++i) {
+        preset.initial_pins[i] = 0;
+    }
+    assert(sim_validate_preset(&preset));
+
+    preset.initial_pins[0] = 4;
+    assert(!sim_validate_preset(&preset));
+    preset.initial_pins[0] = 0;
+    preset.plate_count = 3;
+    assert(!sim_validate_preset(&preset));
+
+    for (int i = 0; i < PRESET_COUNT; ++i) {
+        assert(sim_validate_preset(presets_get(i)));
+    }
+
+    LockPreset random = { 0 };
+    random.plate_count = 8;
+    sim_randomize_initial_pins(&random);
+    for (int i = 0; i < random.plate_count; ++i) {
+        assert(random.initial_pins[i] >= MIN_POS);
+        assert(random.initial_pins[i] <= MAX_POS);
+    }
+}
+
+static void test_custom_locks_json(void)
+{
+    const char *path = "/tmp/lockpicking-gothic-custom-test.json";
+    LockPreset lock = { 0 };
+    lock.name = "JSON Chest";
+    lock.plate_count = 4;
+    lock.initial_pins[0] = -2;
+    lock.initial_pins[1] = 1;
+    lock.initial_pins[2] = 3;
+    lock.initial_pins[3] = -1;
+    for (int i = 0; i < lock.plate_count; ++i) {
+        lock.initial_links[i][i] = 1;
+    }
+
+    assert(custom_locks_save(path, &lock, 1));
+    LockPreset loaded[MAX_CUSTOM_LOCKS];
+    memset(loaded, 0, sizeof(loaded));
+    assert(custom_locks_load(path, loaded, MAX_CUSTOM_LOCKS) == 1);
+    assert(strcmp(loaded[0].name, lock.name) == 0);
+    assert(loaded[0].plate_count == lock.plate_count);
+    assert(memcmp(loaded[0].initial_pins, lock.initial_pins,
+                  sizeof(lock.initial_pins)) == 0);
+    assert(memcmp(loaded[0].initial_links, lock.initial_links,
+                  sizeof(lock.initial_links)) == 0);
+
+    FILE *file = fopen(path, "wb");
+    assert(file != NULL);
+    fputs("{\"not\":\"a lock array\"}", file);
+    fclose(file);
+    assert(custom_locks_load(path, loaded, MAX_CUSTOM_LOCKS) == 0);
+
+    remove(path);
+    assert(custom_locks_load(path, loaded, MAX_CUSTOM_LOCKS) == 0);
+}
+
 int main(void)
 {
     test_presets_solve_without_walls();
@@ -205,6 +279,8 @@ int main(void)
     test_branch_truncation_and_reset();
     test_skill_durability_and_sandbox();
     test_history_capacity();
+    test_custom_preset_validation();
+    test_custom_locks_json();
     puts("All lock simulation tests passed.");
     return 0;
 }

@@ -23,7 +23,7 @@ if (NOT raylib_FOUND)
     FetchContent_MakeAvailable(raylib)
 endif()
 
-add_library(lock_core src/lock_sim.c src/presets.c)
+add_library(lock_core src/lock_sim.c src/presets.c src/custom_locks.c)
 target_include_directories(lock_core PUBLIC src)
 
 if (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
