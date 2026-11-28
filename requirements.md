@@ -36,10 +36,11 @@ When the player selects `active_plate` ($p \in [0, N-1]$) and applies direction 
 2. **Boundary Validation (All-or-Nothing vs. Clamped Rule — Use Strict Atomic Validation):**
    * Check if **any** affected plate ($\delta_i \neq 0$) would exceed bounds: $\text{next\_pos}[i] < -3$ or $\text{next\_pos}[i] > +3$.
    * **If Wall Collision Occurs (`hit_wall == true`):**
-     * **No plates move:** `pins` array remains completely unchanged.
+     * **No plates move:** `pins` array remains completely unchanged, including every plate coupled to the selected plate.
      * Increment `strain` by `1`.
      * Trigger visual shake + wall-hit audio cue.
      * Record the failed move in history with `hit_wall = true` and `pins_after == pins_before`.
+     * A pick breaking from accumulated strain does not change any pin positions.
    * **If Valid Move (`hit_wall == false`):**
      * Commit `pins[i] = next_pos[i]` for all $i \in [0, N-1]$.
      * Check if all `pins[i] == 0`; if true, set `is_unlocked = true`.
@@ -49,7 +50,7 @@ When the player selects `active_plate` ($p \in [0, N-1]$) and applies direction 
 Define `enum SkillTier { SKILL_UNTRAINED = 0, SKILL_TRAINED = 1, SKILL_MASTER = 2 }`:
 * **`SKILL_UNTRAINED`:**
   * `max_strain = 1` (pick breaks on the 1st wall collision).
-  * On pick break: `picks_remaining--`, `strain = 0`, and all plates reset to `initial_pins`.
+  * On pick break: `picks_remaining--`, `strain = 0`, and all plates stay at their current positions.
 * **`SKILL_TRAINED`:**
   * `max_strain = 3` (pick breaks on the 3rd wall collision).
   * On pick break: `picks_remaining--`, `strain = 0`, plates **stay** at their current positions.

@@ -254,10 +254,7 @@ bool sim_apply_move(LockGame *game, int delta)
                 --game->current.picks_remaining;
             }
 
-            if (game->skill == SKILL_UNTRAINED) {
-                memcpy(game->current.pins, game->preset.initial_pins,
-                       sizeof(game->current.pins));
-            } else if (game->skill == SKILL_MASTER) {
+            if (game->skill == SKILL_MASTER) {
                 for (int src = 0; src < game->preset.plate_count; ++src) {
                     for (int dst = 0; dst < game->preset.plate_count; ++dst) {
                         if (src != dst && game->current.links[src][dst] != 0) {

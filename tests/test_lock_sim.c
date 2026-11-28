@@ -79,19 +79,23 @@ static void test_atomic_wall_and_pick_break(void)
     LockPreset preset = { 0 };
     preset.name = "Wall test";
     preset.plate_count = 4;
-    preset.initial_pins[0] = MAX_POS;
+    preset.initial_pins[0] = MAX_POS - 1;
     for (int i = 0; i < preset.plate_count; ++i) preset.initial_links[i][i] = 1;
     preset.initial_links[0][1] = -1;
 
     LockGame game;
     sim_init(&game, &preset, SKILL_UNTRAINED, 2);
-    const int8_t before[MAX_PLATES] = { MAX_POS, 0 };
     assert(sim_apply_move(&game, 1));
-    const MoveRecord *record = &game.history[0];
+    const int8_t before[MAX_PLATES] = { MAX_POS, -1 };
+    assert(memcmp(game.current.pins, before, sizeof(before)) == 0);
+
+    assert(sim_apply_move(&game, 1));
+    const MoveRecord *record = &game.history[1];
     assert(record->hit_wall);
     assert(record->broke_pick);
-    assert(memcmp(game.current.pins, preset.initial_pins, sizeof(preset.initial_pins)) == 0);
     assert(memcmp(record->state_before.pins, before, sizeof(before)) == 0);
+    assert(memcmp(game.current.pins, before, sizeof(before)) == 0);
+    assert(memcmp(record->state_after.pins, before, sizeof(before)) == 0);
     assert(game.current.strain == 0);
     assert(game.current.picks_remaining == 1);
 }
