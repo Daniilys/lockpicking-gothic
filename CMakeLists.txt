@@ -30,7 +30,7 @@ if (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(lock_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-add_executable(game src/main.c)
+add_executable(game src/main.c src/draw.c src/sound.c src/ui.c)
 target_link_libraries(game PRIVATE lock_core raylib)
 if (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(game PRIVATE -Wall -Wextra -Wpedantic -Werror)
